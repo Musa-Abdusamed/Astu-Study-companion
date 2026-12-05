@@ -3,7 +3,7 @@
 
 An AI study assistant for **Adama Science and Technology University (ASTU)**. Administrators upload official PDF documents (course modules, curricula, regulations, handbooks), and students ask questions in a chat. Every answer is generated **only from the uploaded documents** and cites the source file and page.
 
-**Live app:** `https://astu-study-companion-mq6bcdseivd3z8ufhwr26u.streamlit.app`
+**Live app:** https://astu-study-companion-mq6bcdseivd3z8ufhwr26u.streamlit.app
 **Repository:** https://github.com/Musa-Abdusamed/Astu-Study-companion
 
 ---
