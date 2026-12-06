@@ -1,0 +1,13 @@
+streamlit>=1.40
+llama-index-core>=0.12
+llama-index-vector-stores-postgres>=0.4
+llama-index-llms-google-genai
+llama-index-embeddings-google-genai
+llama-index-llms-openai
+llama-index-embeddings-openai
+sqlalchemy>=2.0
+psycopg2-binary
+asyncpg
+pgvector
+bcrypt
+pypdf
