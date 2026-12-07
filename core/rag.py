@@ -4,9 +4,6 @@ import io
 import json
 import re
 import time
-from sqlalchemy import text
-from .db import get_engine
-
 
 import streamlit as st
 from llama_index.core import Document, Settings, VectorStoreIndex
@@ -14,13 +11,13 @@ from llama_index.core.llms import ChatMessage, MessageRole
 from llama_index.core.memory import ChatMemoryBuffer
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import MetadataMode
-from llama_index.core.vector_stores import FilterOperator, MetadataFilter, MetadataFilters
 from llama_index.vector_stores.postgres import PGVectorStore
 from pypdf import PdfReader
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from . import config
-from .db import PDFDocument, normalize_url, session_scope
+from .db import PDFDocument, get_engine, normalize_url, session_scope
 
 SYSTEM_PROMPT = """You are the ASTU Study Companion, an assistant for students and staff of \
 Adama Science and Technology University (ASTU).
@@ -73,9 +70,6 @@ def get_index() -> VectorStoreIndex:
 
 
 # ---------------------------------------------------------------- ingestion
-
-
-
 def _insert_throttled(nodes, batch_size=30, pause=20, max_retries=6):
     """Insert chunks in small batches to stay under the free-tier limit (100/min)."""
     index = get_index()
@@ -93,15 +87,17 @@ def _insert_throttled(nodes, batch_size=30, pause=20, max_retries=6):
                 else:
                     raise
         else:
-            raise RuntimeError("Gemini rate limit: gave up after several retries. Try again in a few minutes.")
+            raise RuntimeError(
+                "Gemini rate limit: gave up after several retries. Try again in a few minutes.")
         if i + batch_size < len(nodes):
             time.sleep(pause)
-            
+
+
 def ingest_pdf(data: bytes, filename: str, user_id: int) -> dict:
     init_models()
     file_hash = hashlib.sha256(data).hexdigest()
 
-       stale_id = None
+    stale_id = None
     with session_scope() as s:
         existing = s.query(PDFDocument).filter_by(file_hash=file_hash).first()
         if existing and existing.chunks > 0:
@@ -127,17 +123,16 @@ def ingest_pdf(data: bytes, filename: str, user_id: int) -> dict:
     try:
         docs = [
             Document(
-                text=text,
+                text=text_,
                 metadata={"file_name": filename, "page": num, "document_id": str(doc_id)},
                 excluded_embed_metadata_keys=["document_id"],
                 excluded_llm_metadata_keys=["document_id"],
             )
-            for num, text in pages
+            for num, text_ in pages
         ]
         splitter = SentenceSplitter(chunk_size=config.CHUNK_SIZE, chunk_overlap=config.CHUNK_OVERLAP)
         nodes = splitter.get_nodes_from_documents(docs)
         _insert_throttled(nodes)
-        #get_index().insert_nodes(nodes)
     except Exception:
         _delete_vectors(doc_id)
         with session_scope() as s:
