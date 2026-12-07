@@ -4,7 +4,12 @@ import io
 import json
 import re
 import time
+###
 
+from sqlalchemy import text
+from .db import get_engine
+
+####
 import streamlit as st
 from llama_index.core import Document, Settings, VectorStoreIndex
 from llama_index.core.llms import ChatMessage, MessageRole
@@ -98,9 +103,15 @@ def ingest_pdf(data: bytes, filename: str, user_id: int) -> dict:
     init_models()
     file_hash = hashlib.sha256(data).hexdigest()
 
+       stale_id = None
     with session_scope() as s:
-        if s.query(PDFDocument).filter_by(file_hash=file_hash).first():
+        existing = s.query(PDFDocument).filter_by(file_hash=file_hash).first()
+        if existing and existing.chunks > 0:
             raise ValueError("This exact file has already been uploaded.")
+        if existing:  # an earlier upload stopped halfway: clean it up and retry
+            stale_id = existing.id
+    if stale_id:
+        delete_document(stale_id)
 
     reader = PdfReader(io.BytesIO(data))
     pages = [(i + 1, (p.extract_text() or "").strip()) for i, p in enumerate(reader.pages)]
@@ -141,9 +152,14 @@ def ingest_pdf(data: bytes, filename: str, user_id: int) -> dict:
 
 
 def _delete_vectors(doc_id: int) -> None:
-    get_vector_store().delete_nodes(filters=MetadataFilters(filters=[
-        MetadataFilter(key="document_id", value=str(doc_id), operator=FilterOperator.EQ)
-    ]))
+    """Delete all chunks of one document with plain SQL (reliable and fast)."""
+    get_vector_store()  # makes sure the table exists
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(f'DELETE FROM public."data_{config.VECTOR_TABLE}" '
+                 "WHERE metadata_->>'document_id' = :d"),
+            {"d": str(doc_id)},
+        )
 
 
 def delete_document(doc_id: int) -> None:
