@@ -1,17 +1,29 @@
-
 # 🎓 ASTU Study Companion
 
-An AI study assistant for **Adama Science and Technology University (ASTU)**. Administrators upload official PDF documents (course modules, curricula, regulations, handbooks), and students ask questions in a chat. Every answer is generated **only from the uploaded documents** and cites the source file and page.
+An **AI study agent** for **Adama Science and Technology University (ASTU)**. Administrators upload official PDF documents (course modules, curricula, regulations, handbooks). Students chat with an agent that explains topics, summarizes chapters, creates quizzes, solves problems step by step, plans studies, tracks progress and exports notes as PDF. Course answers are grounded in the uploaded documents and cite the source file and page.
 
-**Live app:** https://astu-study-companion-mq6bcdseivd3z8ufhwr26u.streamlit.app
+**Live app:** `https://<your-app-name>.streamlit.app`
 **Repository:** https://github.com/Musa-Abdusamed/Astu-Study-companion
 
 ---
 
 ## ✨ Features
 
+**AI agent tools (21)**
+
+| Skill | Tools |
+|---|---|
+| Learn | `explain_topic`, `summarize_chapter` (topic or exact page range), `explain_calculation_steps`, `generate_flashcards` |
+| Practice | `generate_practice_questions`, `generate_mcqs` (hidden answer key), `check_quiz_answers` (auto-grades and records the score) |
+| Search | `search_uploaded_documents`, `list_documents`, `web_search` (Tavily or DuckDuckGo) |
+| Plan and track | `save_study_plan`, `list_study_plans`, `update_topic_status`, `record_quiz_score`, `get_learning_progress` (completed topics, quiz scores, weak areas), `get_today` |
+| Remember | `remember_about_user`, `list_memories`, `forget_memory` (long-term memory, plus per-chat history) |
+| Export | `export_study_notes` (PDF with download button) |
+| Utility | `calculator` (safe, exact arithmetic) |
+
 **For students**
 - Register, log in and log out
+- **Study space**: progress dashboard, saved study plans, saved PDF notes, memory manager
 - Start a new chat, reopen previous chats, delete chats
 - Ask anything about the uploaded documents in natural language
 - Streaming answers with **source file + page** for every claim
@@ -39,11 +51,12 @@ An AI study assistant for **Adama Science and Technology University (ASTU)**. Ad
 | Layer | Technology |
 |---|---|
 | UI | [Streamlit](https://streamlit.io) |
-| RAG framework | [LlamaIndex](https://www.llamaindex.ai) |
+| RAG + agent framework | [LlamaIndex](https://www.llamaindex.ai) (`FunctionAgent` workflow, tool calling) |
 | Database + vector store | PostgreSQL with `pgvector` (hosted on [Supabase](https://supabase.com)) |
 | ORM | SQLAlchemy 2.0 |
 | LLM & embeddings | Google Gemini (default) or OpenAI |
-| PDF parsing | pypdf |
+| PDF parsing / export | pypdf / reportlab |
+| Web search | Tavily API (optional) or DuckDuckGo (`ddgs`) |
 | Auth | bcrypt |
 | Hosting | Streamlit Community Cloud (or any Docker host) |
 
@@ -60,7 +73,11 @@ An AI study assistant for **Adama Science and Technology University (ASTU)**. Ad
         ┌─────────────────────┼─────────────────────┐
         │                     │                     │
   core/auth.py           core/db.py            core/rag.py
-  bcrypt, roles      users, chats, messages    ingest + chat engine
+  bcrypt, roles      users, chats, study data  ingest + retrieval
+                                                     │
+                                  core/agent.py ── core/tools.py ── core/study.py
+                                  FunctionAgent     21 tools          progress, plans,
+                                  + streaming       (bound per user)  memory, notes
         │              documents tables              │
         └──────────────┬──────────┘                  │
                        ▼                              ▼
@@ -75,7 +92,15 @@ An AI study assistant for **Adama Science and Technology University (ASTU)**. Ad
                                            └───────────────────┘
 ```
 
-### How it works
+### How the agent works
+
+1. The student's message and the last 10 messages of the chat go to a LlamaIndex `FunctionAgent` (Gemini tool calling).
+2. The agent decides which tools to call (for example search the PDFs, then build a quiz). Each tool is created per request and bound to the logged-in user, so users can never see each other's data.
+3. Document tools return retrieved passages plus task instructions; the agent writes the final answer with citations.
+4. Quiz answer keys stay in the database, hidden from the chat until the student answers. Grading is automatic and the score is added to the progress record.
+5. Text streams live to the UI while a status line shows which tools are running.
+
+### How ingestion works
 
 1. **Ingestion (admin):** PDF → text per page → split into ~800-character chunks → embedded → stored in pgvector with `file_name`, `page` and `document_id` metadata.
 2. **Question (student):** the question and recent chat history are condensed into a standalone query → the top-K most similar chunks are retrieved → the LLM answers using only that context.
@@ -88,17 +113,22 @@ An AI study assistant for **Adama Science and Technology University (ASTU)**. Ad
 
 ```
 astu-study-companion/
-├── app.py                      # Streamlit entry point (login, chat, admin views)
+├── app.py                      # Streamlit UI (login, agent chat, study space, admin)
 ├── core/
 │   ├── __init__.py
 │   ├── config.py               # Settings from secrets / environment variables
 │   ├── db.py                   # SQLAlchemy models and engine
 │   ├── auth.py                 # Registration, login, admin seeding
-│   └── rag.py                  # PDF ingestion, vector store, chat engine
+│   ├── rag.py                  # PDF ingestion, vector store, retrieval
+│   ├── agent.py                # LlamaIndex FunctionAgent + streaming wrapper
+│   ├── tools.py                # The 21 agent tools
+│   ├── study.py                # Progress, plans, memory, quizzes, notes services
+│   └── pdf_export.py           # Markdown -> PDF (reportlab)
 ├── .streamlit/
 │   ├── config.toml             # Streamlit server/theme settings
 │   └── secrets.toml            # LOCAL secrets (git-ignored, never committed)
 ├── requirements.txt
+├── packages.txt                # system packages for Streamlit Cloud (PDF fonts)
 ├── Dockerfile
 ├── .gitignore
 └── README.md
@@ -153,7 +183,9 @@ ADMIN_PASSWORD = "a-strong-password"
 | `GOOGLE_API_KEY` | – | Required for Gemini |
 | `OPENAI_API_KEY` | – | Required for OpenAI |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | – | Seeds the first administrator on startup |
-| `LLM_MODEL` | provider default | Chat model name |
+| `LLM_MODEL` | provider default | Chat model name (must support function calling) |
+| `TAVILY_API_KEY` | empty | Optional. Better web search ([tavily.com](https://tavily.com), free tier). Without it DuckDuckGo is used. |
+| `AGENT_MAX_STEPS` | `10` | Maximum tool-calling steps per question |
 | `EMBED_MODEL`, `EMBED_DIM` | provider default | **Changing these requires re-uploading all PDFs** |
 | `ALLOWED_EMAIL_DOMAIN` | empty | e.g. `astu.edu.et` to restrict sign-ups |
 | `DAILY_MESSAGE_LIMIT` | `100` | Questions per user per day |
@@ -188,17 +220,25 @@ To update the app: `git add . && git commit -m "update" && git push`. Streamlit 
 3. Upload PDFs and click **Process & add to knowledge base**.
 4. Remove outdated documents with the 🗑 button.
 
-**Student**
-1. Create an account (or log in).
-2. Click **➕ New chat** and ask a question.
-3. Expand **📚 Sources** under an answer to see the file and page.
-4. Delete old chats with the 🗑 button in the sidebar.
+**Student: example requests**
+- "Explain random variables like I'm a beginner"
+- "Summarize pages 20 to 45 of the probability book"
+- "Quiz me with 5 MCQs on conditional probability" → answer `1B 2D 3A…` → get graded
+- "Solve this step by step: …"
+- "Make me a 2-week study plan, my exam is on 28 December"
+- "I finished chapter 3" / "What are my weak areas?"
+- "Export my notes on chapter 3 as a PDF"
+- "Search the web for …"
+- "Remember that I am a 3rd-year Software Engineering student"
+
+Open **📚 Study space** for your progress dashboard, plans, PDF notes and memory. Expand **📚 Sources** under an answer to see the file and page.
 
 ---
 
 ## 🛡 Security Notes
 
 - Passwords are stored as bcrypt hashes, never in plain text.
+- Agent tools are bound to the logged-in user; progress, plans, notes and memory are never shared across users.
 - Chat access is checked against the logged-in user on every load.
 - Secrets live only in Streamlit Secrets / environment variables.
 - GitHub push protection is enabled by default and blocks commits that contain API keys. Rotate any key that was ever exposed.
@@ -215,6 +255,9 @@ To update the app: `git add . && git commit -m "update" && git push`. Streamlit 
 | `password authentication failed` | Wrong password, or special characters not percent-encoded. |
 | `429 RESOURCE_EXHAUSTED` while uploading | Gemini free tier allows 100 embedding requests per minute. Upload one PDF at a time and wait, or enable billing. |
 | `404 NOT_FOUND ... model no longer available` | Set `LLM_MODEL` to a current Gemini model name from Google AI Studio and fully restart the app. |
+| `429` / "AI service is busy" in chat | The agent makes several model calls per question. On the free tier wait a minute, lower `AGENT_MAX_STEPS`, or enable billing. |
+| Web search says unavailable | DuckDuckGo may block cloud servers. Add a free `TAVILY_API_KEY`. |
+| PDF shows boxes instead of symbols | `packages.txt` must contain `fonts-dejavu-core` (Streamlit Cloud). |
 | "No extractable text found" | The PDF is a scan. Run OCR (for example `ocrmypdf`) first. |
 | Logged out after refreshing the page | Known limitation: sessions last for the browser tab. See the roadmap. |
 
@@ -226,6 +269,7 @@ To update the app: `git add . && git commit -m "update" && git push`. Streamlit 
 - [ ] OCR for scanned PDFs
 - [ ] Email verification and password reset
 - [ ] Admin tools: promote, deactivate and reset users
+- [x] AI agent with 21 tools (quizzes, plans, progress, memory, PDF export, web search)
 - [ ] Support for DOCX and PPTX uploads
 - [ ] Per-course document collections and filtered search
 - [ ] Answer feedback (👍 / 👎) and usage analytics

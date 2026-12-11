@@ -1,5 +1,6 @@
-streamlit>=1.40
-llama-index-core>=0.12
+streamlit>=1.50
+pandas
+llama-index-core>=0.12.10
 llama-index-vector-stores-postgres>=0.4
 llama-index-llms-google-genai
 llama-index-embeddings-google-genai
@@ -11,3 +12,7 @@ asyncpg
 pgvector
 bcrypt
 pypdf
+reportlab
+ddgs
+requests
+tzdata
